@@ -33,22 +33,16 @@ Prints the randomness source, a chi-square uniformity test, and an unpredictabil
 ## Vault
 Saved passwords are stored in `vault.json`, encrypted with a key derived from your
 master password. The master password is never stored in plaintext. If biometric
-login is linked to the vault, `biometric.json` stores the device credential's
-public key and a master password encrypted by a key derived from the authenticator's
-WebAuthn PRF output. Face data is not collected or stored by this app.
+login is configured, `biometric.json` stores the device credential's public key
+and signature counter. Face data is not collected or stored by this app.
 
-Select **Set up Face ID / device biometrics** to enroll without entering the master
-password. The **Unlock with Face ID** button also enrolls a device if needed and
-starts biometric authentication. On the first unlock, Face ID is checked before
-the master password is verified once to link the existing encrypted vault; if it
-wasn't already entered, enter it after Face ID and choose **Finish Face ID unlock**.
-Subsequent Face ID unlocks need no master password. **Lock vault** clears the
-displayed entries so they can be unlocked again with Face ID or the master
-password. The browser requests a platform authenticator and requires user
-verification. On supported Apple devices, the
+Select **Set up Face ID / device biometrics** to enroll an authenticator. Each vault
+unlock requires both the master password and a successful WebAuthn assertion with
+user verification; the server rejects master-password-only unlock requests.
+**Lock vault** clears the displayed entries. The browser requests a platform
+authenticator and requires user verification. On supported Apple devices, the
 operating system can use Face ID; other platforms may use their own biometric or
-device verification. Biometric unlock requires a browser and authenticator
-supporting WebAuthn PRF.
+device verification.
 
 The older `src/app.ts` file is not used by the current page; run the app with the
 checked-in `static/app.js` frontend.

@@ -12,7 +12,6 @@ const strengthEl = $("strength");
 const entropyEl = $("entropy");
 const barFill = $("barFill");
 let mode = "random";
-let pendingBiometricLink = null;
 const COLORS = {
     Weak: "var(--weak)", Medium: "var(--medium)", Strong: "var(--strong)",
 };
@@ -75,34 +74,6 @@ function credentialJSON(credential) {
         json.response.transports = response.getTransports();
     }
     return json;
-}
-async function deriveBiometricKey(prfOutput, salt, usages) {
-    const material = await crypto.subtle.importKey("raw", prfOutput, "HKDF", false, ["deriveKey"]);
-    return crypto.subtle.deriveKey({
-        name: "HKDF",
-        hash: "SHA-256",
-        salt,
-        info: new TextEncoder().encode("password-vault-master-v1"),
-    }, material, { name: "AES-GCM", length: 256 }, false, usages);
-}
-async function encryptMaster(master, prfOutput, salt) {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await deriveBiometricKey(prfOutput, salt, ["encrypt"]);
-    const ciphertext = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
-        key,
-        new TextEncoder().encode(master),
-    );
-    return { iv: encodeBase64Url(iv), ciphertext: encodeBase64Url(ciphertext) };
-}
-async function decryptMaster(wrapped, prfOutput, salt) {
-    const key = await deriveBiometricKey(prfOutput, salt, ["decrypt"]);
-    const plaintext = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: decodeBase64Url(wrapped.iv) },
-        key,
-        decodeBase64Url(wrapped.ciphertext),
-    );
-    return new TextDecoder().decode(plaintext);
 }
 async function generate() {
     if (mode === "random") {
@@ -169,8 +140,6 @@ function setVaultUnlocked(unlocked) {
 function vaultLock() {
     renderVault([]);
     setVaultUnlocked(false);
-    pendingBiometricLink = null;
-    $("vFaceContinue").classList.add("hidden");
     $("master").value = "";
     vaultMsg("Vault locked.", "ok");
 }
@@ -214,35 +183,20 @@ async function vaultUnlockWithMaster(master) {
     vaultMsg(`Unlocked. ${entries.length} saved password(s) decrypted.`, "ok");
     renderVault(entries);
     setVaultUnlocked(true);
-    pendingBiometricLink = null;
-    $("vFaceContinue").classList.add("hidden");
 }
-async function vaultUnlock() {
-    await vaultUnlockWithMaster(val("master"));
-}
-async function biometricAuthenticate(masterForEnrollment) {
+async function biometricAuthenticate() {
     const options = await post("/api/vault/biometric/auth/options", {});
     if (options.error) {
         throw new Error(options.error);
     }
-    const salt = decodeBase64Url(options.prfSalt);
-    delete options.prfSalt;
     options.challenge = decodeBase64Url(options.challenge);
     options.allowCredentials = (options.allowCredentials || []).map((item) => ({
         ...item,
         id: decodeBase64Url(item.id),
     }));
-    const credential = await navigator.credentials.get({
-        publicKey: options,
-        extensions: { prf: { eval: { first: salt } } },
-    });
+    const credential = await navigator.credentials.get({ publicKey: options });
     if (!credential) {
         throw new Error("Biometric verification was cancelled.");
-    }
-    const extensionResults = credential.getClientExtensionResults();
-    const prfResult = extensionResults.prf && extensionResults.prf.results;
-    if (!prfResult || !prfResult.first) {
-        throw new Error("This authenticator does not support secure biometric vault unlock. Use your master password instead.");
     }
     const result = await post("/api/vault/biometric/auth/verify", {
         credential: credentialJSON(credential),
@@ -250,41 +204,11 @@ async function biometricAuthenticate(masterForEnrollment) {
     if (result.error) {
         throw new Error(result.error);
     }
-    if (!result.wrappedMaster) {
-        pendingBiometricLink = { prfOutput: prfResult.first, salt };
-        if (!masterForEnrollment) {
-            return null;
-        }
-        return completeBiometricLink(masterForEnrollment);
-    }
-    try {
-        return await decryptMaster(result.wrappedMaster, prfResult.first, salt);
-    } catch (error) {
-        throw new Error("Could not unlock the saved master password with this authenticator. Use your master password or re-enable biometric login.");
-    }
-}
-async function completeBiometricLink(master) {
-    const verifiedMaster = await post("/api/vault/biometric/pair/verify-master", { master });
-    if (verifiedMaster.error) {
-        throw new Error(verifiedMaster.error);
-    }
-    const wrappedMaster = await encryptMaster(
-        master,
-        pendingBiometricLink.prfOutput,
-        pendingBiometricLink.salt,
-    );
-    const stored = await post("/api/vault/biometric/store", { wrappedMaster });
-    if (stored.error) {
-        pendingBiometricLink = null;
-        throw new Error(stored.error);
-    }
-    pendingBiometricLink = null;
-    return master;
 }
 async function enrollBiometric() {
     const master = val("master");
-    if (!window.PublicKeyCredential || !navigator.credentials || !crypto.subtle) {
-        throw new Error("This browser does not support secure biometric login. Use your master password instead.");
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+        throw new Error("This browser does not support WebAuthn platform authentication.");
     }
     const options = await post("/api/vault/biometric/register/options", { master });
     if (options.error) {
@@ -311,53 +235,28 @@ async function enrollBiometric() {
 async function vaultEnableBiometric() {
     try {
         await enrollBiometric();
-        vaultMsg("Face ID is registered. The first unlock also needs the master password once to link this vault.", "ok");
+        vaultMsg("Face ID is set up. Enter your master password and choose Unlock with Face ID + master password.", "ok");
     } catch (error) {
-        vaultMsg(error.message || "Could not set up biometric login. Use your master password instead.", "err");
+        vaultMsg(error.message || "Could not set up biometric login.", "err");
     }
 }
 async function vaultUnlockBiometric() {
-    try {
-        let status = await refreshBiometricStatus();
-        if (!status.registered) {
-            await enrollBiometric();
-            status = await refreshBiometricStatus();
-        }
-        const master = await biometricAuthenticate(status.enabled ? "" : val("master"));
-        if (!master) {
-            setVaultUnlocked(false);
-            $("vFaceContinue").classList.remove("hidden");
-            vaultMsg("Face ID verified. Enter your master password once to link this existing vault, then finish the unlock.", "ok");
-            renderVault([]);
-            return;
-        }
-        await vaultUnlockWithMaster(master);
-    } catch (error) {
-        vaultMsg(error.message || "Biometric unlock failed. You can use your master password instead.", "err");
-        renderVault([]);
-        setVaultUnlocked(false);
-        $("vFaceContinue").classList.toggle("hidden", !pendingBiometricLink);
-    }
-}
-async function vaultFinishBiometricLink() {
-    if (!pendingBiometricLink) {
-        $("vFaceContinue").classList.add("hidden");
-        vaultMsg("Click Unlock with Face ID to start biometric authentication.", "err");
-        return;
-    }
     const master = val("master");
     if (!master) {
-        vaultMsg("Enter your master password once to link this vault.", "err");
+        vaultMsg("Enter your master password, then choose Unlock with Face ID + master password.", "err");
         return;
     }
     try {
-        const linkedMaster = await completeBiometricLink(master);
-        $("vFaceContinue").classList.add("hidden");
-        await refreshBiometricStatus();
-        await vaultUnlockWithMaster(linkedMaster);
+        const status = await refreshBiometricStatus();
+        if (!status.registered) {
+            throw new Error("Set up Face ID before unlocking the vault.");
+        }
+        await biometricAuthenticate();
+        await vaultUnlockWithMaster(master);
     } catch (error) {
-        vaultMsg(error.message || "Could not link Face ID to this vault.", "err");
-        $("vFaceContinue").classList.toggle("hidden", !pendingBiometricLink);
+        vaultMsg(error.message || "Face ID verification failed. The vault remains locked.", "err");
+        renderVault([]);
+        setVaultUnlocked(false);
     }
 }
 async function refreshBiometricStatus() {
@@ -392,10 +291,8 @@ function wireUp() {
     $("tabPhrase").addEventListener("click", () => setMode("phrase"));
     $("tabVault").addEventListener("click", () => setMode("vault"));
     $("vsave").addEventListener("click", vaultSave);
-    $("vunlock").addEventListener("click", vaultUnlock);
     $("vFaceEnroll").addEventListener("click", vaultEnableBiometric);
     $("vFaceUnlock").addEventListener("click", vaultUnlockBiometric);
-    $("vFaceContinue").addEventListener("click", vaultFinishBiometricLink);
     $("vlock").addEventListener("click", vaultLock);
 }
 function setMode(m) {

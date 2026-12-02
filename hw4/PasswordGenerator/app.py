@@ -26,8 +26,6 @@ from webauthn.helpers.structs import (
     PublicKeyCredentialDescriptor,
     UserVerificationRequirement,
 )
-from webauthn.helpers import bytes_to_base64url
-
 BASE = os.path.dirname(__file__)
 app = Flask(__name__, static_folder="static", static_url_path="")
 app.secret_key = os.urandom(32)
@@ -40,7 +38,6 @@ VAULT = vault.Vault(os.path.join(BASE, "vault.json"))
 BIOMETRIC_PATH = os.path.join(BASE, "biometric.json")
 PENDING_CEREMONIES = {}
 VERIFIED_SESSIONS = {}
-MASTER_VERIFIED_SESSIONS = {}
 CEREMONY_LOCK = threading.Lock()
 
 
@@ -177,6 +174,11 @@ def api_vault_unlock():
     master = d.get("master", "")
     if not master:
         return jsonify({"error": "Enter your master password."}), 400
+    sid = _session_id()
+    with CEREMONY_LOCK:
+        verified_until = VERIFIED_SESSIONS.pop(sid, None)
+    if not verified_until or verified_until < time.time():
+        return jsonify({"error": "Verify your identity with Face ID before unlocking the vault."}), 403
     if not VAULT.exists():
         return jsonify({"entries": [], "empty": True})
     try:
@@ -189,10 +191,7 @@ def api_vault_unlock():
 @app.route("/api/vault/biometric/status")
 def api_biometric_status():
     data = _biometric_data()
-    return jsonify({
-        "registered": bool(data),
-        "enabled": bool(data and data.get("wrapped_master")),
-    })
+    return jsonify({"registered": bool(data)})
 
 
 @app.route("/api/vault/biometric/register/options", methods=["POST"])
@@ -203,7 +202,6 @@ def api_biometric_register_options():
     sid = _session_id()
     with CEREMONY_LOCK:
         VERIFIED_SESSIONS.pop(sid, None)
-        MASTER_VERIFIED_SESSIONS.pop(sid, None)
     master = body.get("master", "")
     if master and not isinstance(master, str):
         return jsonify({"error": "Invalid master password."}), 400
@@ -255,13 +253,11 @@ def api_biometric_register_verify():
             "sign_count": result.sign_count,
             "rp_id": ceremony["rp_id"],
             "origin": ceremony["origin"],
-            "prf_salt": bytes_to_base64url(os.urandom(32)),
-            "wrapped_master": None,
         }
         _save_biometric_data(data)
     except (ValueError, KeyError, TypeError, WebAuthnException) as e:
         return jsonify({"error": str(e) or "Biometric registration failed."}), 400
-    return jsonify({"ok": True, "salt": data["prf_salt"]})
+    return jsonify({"ok": True})
 
 
 @app.route("/api/vault/biometric/auth/options", methods=["POST"])
@@ -281,9 +277,7 @@ def api_biometric_auth_options():
         _issue_ceremony("authentication", options.challenge, data["rp_id"], data["origin"])
     except (ValueError, KeyError, TypeError, WebAuthnException) as e:
         return jsonify({"error": str(e)}), 400
-    response = json.loads(options_to_json(options))
-    response["prfSalt"] = data["prf_salt"]
-    return jsonify(response)
+    return jsonify(json.loads(options_to_json(options)))
 
 
 @app.route("/api/vault/biometric/auth/verify", methods=["POST"])
@@ -316,52 +310,6 @@ def api_biometric_auth_verify():
             VERIFIED_SESSIONS[sid] = time.time() + 120
     except (ValueError, KeyError, TypeError, WebAuthnException) as e:
         return jsonify({"error": str(e) or "Biometric verification failed."}), 400
-    return jsonify({"wrappedMaster": data["wrapped_master"]})
-
-
-@app.route("/api/vault/biometric/pair/verify-master", methods=["POST"])
-def api_biometric_pair_verify_master():
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body, dict) or not isinstance(body.get("master"), str) or not body["master"]:
-        return jsonify({"error": "Enter your master password to link biometric login."}), 400
-    try:
-        VAULT.check_master(body["master"])
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    sid = _session_id()
-    with CEREMONY_LOCK:
-        MASTER_VERIFIED_SESSIONS[sid] = time.time() + 120
-    return jsonify({"ok": True})
-
-
-@app.route("/api/vault/biometric/store", methods=["POST"])
-def api_biometric_store():
-    body = request.get_json(silent=True) or {}
-    if not isinstance(body, dict):
-        return jsonify({"error": "Invalid encrypted master password."}), 400
-    data = _biometric_data()
-    sid = _session_id()
-    with CEREMONY_LOCK:
-        expires = VERIFIED_SESSIONS.pop(sid, None)
-        master_expires = MASTER_VERIFIED_SESSIONS.pop(sid, None)
-    if not expires or expires < time.time() or not master_expires or master_expires < time.time():
-        return jsonify({"error": "Verify your device and master password before linking biometric login."}), 403
-    if not data:
-        return jsonify({"error": "Set up biometric login first."}), 400
-    if data.get("wrapped_master"):
-        return jsonify({"error": "Biometric login is already enabled. Re-enable it with your master password first."}), 409
-    wrapped = body.get("wrappedMaster")
-    if not isinstance(wrapped, dict):
-        return jsonify({"error": "Invalid encrypted master password."}), 400
-    try:
-        iv = base64url_to_bytes(wrapped.get("iv", ""))
-        ciphertext = base64url_to_bytes(wrapped.get("ciphertext", ""))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Invalid encrypted master password."}), 400
-    if len(iv) != 12 or len(ciphertext) < 16 or len(ciphertext) > 16384:
-        return jsonify({"error": "Invalid encrypted master password."}), 400
-    data["wrapped_master"] = {"iv": wrapped["iv"], "ciphertext": wrapped["ciphertext"]}
-    _save_biometric_data(data)
     return jsonify({"ok": True})
 
 

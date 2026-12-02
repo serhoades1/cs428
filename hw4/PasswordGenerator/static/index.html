@@ -120,13 +120,11 @@
         password (PBKDF2-HMAC-SHA256 &rarr; AES). The master password is never stored in plaintext.
       </p>
       <p class="sub">
-        Set up Face ID without your master password. On the first unlock, Face ID
-        verifies you first, then the master password is needed once to link this
-        existing encrypted vault. Later unlocks can use Face ID alone.
-        Biometric support depends on your browser and device.
+        To unlock the vault, enter your master password and verify with Face ID.
+        Both are required every time. Biometric support depends on your browser and device.
       </p>
       <div class="row">
-        <label class="lbl">Master password</label>
+        <label class="lbl" for="master">Master password (required)</label>
         <input type="password" class="vfield" id="master" placeholder="master password" style="width:230px">
       </div>
       <div class="row">
@@ -135,12 +133,10 @@
       </div>
       <div class="vbtns">
         <button class="copy" id="vsave">Save current password</button>
-        <button class="btn-ghost" id="vunlock">Unlock with master password</button>
       </div>
       <div class="vbtns">
         <button class="btn-ghost" id="vFaceEnroll">Set up Face ID / device biometrics</button>
-        <button class="btn-ghost" id="vFaceUnlock">Unlock with Face ID</button>
-        <button class="btn-ghost hidden" id="vFaceContinue">Finish Face ID unlock</button>
+        <button class="btn-ghost" id="vFaceUnlock">Unlock with Face ID + master password</button>
         <button class="btn-ghost hidden" id="vlock">Lock vault</button>
       </div>
       <p id="vmsg"></p>
