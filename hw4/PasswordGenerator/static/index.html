@@ -117,7 +117,13 @@
     <div id="vaultControls" class="hidden">
       <p class="sub" style="margin-top:0">
         Saved passwords are encrypted on disk with a key derived from your master
-        password (PBKDF2-HMAC-SHA256 &rarr; AES). The master password is never stored.
+        password (PBKDF2-HMAC-SHA256 &rarr; AES). The master password is never stored in plaintext.
+      </p>
+      <p class="sub">
+        Set up Face ID without your master password. On the first unlock, Face ID
+        verifies you first, then the master password is needed once to link this
+        existing encrypted vault. Later unlocks can use Face ID alone.
+        Biometric support depends on your browser and device.
       </p>
       <div class="row">
         <label class="lbl">Master password</label>
@@ -129,10 +135,16 @@
       </div>
       <div class="vbtns">
         <button class="copy" id="vsave">Save current password</button>
-        <button class="btn-ghost" id="vunlock">Unlock &amp; show vault</button>
+        <button class="btn-ghost" id="vunlock">Unlock with master password</button>
+      </div>
+      <div class="vbtns">
+        <button class="btn-ghost" id="vFaceEnroll">Set up Face ID / device biometrics</button>
+        <button class="btn-ghost" id="vFaceUnlock">Unlock with Face ID</button>
+        <button class="btn-ghost hidden" id="vFaceContinue">Finish Face ID unlock</button>
+        <button class="btn-ghost hidden" id="vlock">Lock vault</button>
       </div>
       <p id="vmsg"></p>
-      <div id="vlist"></div>
+      <div id="vlist" class="hidden"></div>
     </div>
   </div>
 

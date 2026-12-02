@@ -1,2 +1,3 @@
 flask
 cryptography
+webauthn>=2.2,<3

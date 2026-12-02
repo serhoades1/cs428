@@ -73,6 +73,10 @@ class Vault:
             raise ValueError("Wrong master password.")
         return data, f
 
+    def check_master(self, master: str) -> None:
+        """Validate a master password without decrypting or returning vault entries."""
+        self._unlock(master)
+
     def add(self, master: str, label: str, password: str) -> int:
         """Encrypt and store one password. Creates the vault on first use."""
         if not self.exists():
